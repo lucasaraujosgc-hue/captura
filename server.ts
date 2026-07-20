@@ -887,6 +887,68 @@ app.get("/api/v1/export/notas/:export_token", async (req, res) => {
   }
 });
 
+app.get("/api/download-all-zip", async (req, res) => {
+  try {
+    const db = getDB();
+    const { data_inicio, data_fim, empresa_ids } = req.query;
+
+    let query = `
+      SELECT n.caminho_arquivo, n.chave_nfe, e.nome as empresa_nome, e.cnpj as empresa_cnpj 
+      FROM notas n
+      JOIN empresas e ON n.empresa_id = e.id
+      WHERE 1=1
+    `;
+    const params: any[] = [];
+
+    if (data_inicio && typeof data_inicio === 'string') {
+      query += " AND n.data_emissao >= ?";
+      params.push(data_inicio);
+    }
+    if (data_fim && typeof data_fim === 'string') {
+      query += " AND n.data_emissao <= ?";
+      params.push(data_fim + " 23:59:59");
+    }
+    
+    if (empresa_ids && typeof empresa_ids === 'string') {
+      const idsArray = empresa_ids.split(",").map(id => parseInt(id)).filter(id => !isNaN(id));
+      if (idsArray.length > 0) {
+        const placeholders = idsArray.map(() => '?').join(',');
+        query += ` AND n.empresa_id IN (${placeholders})`;
+        params.push(...idsArray);
+      }
+    }
+
+    const notas = await db.all(query, params);
+
+    if (notas.length === 0) return res.status(404).json({ error: "Nenhuma nota encontrada para os filtros informados." });
+
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-disposition': `attachment; filename=exportacao_notas_${Date.now()}.zip`
+    });
+
+    const archive = archiver('zip', { zlib: { level: 9 } });
+    archive.pipe(res);
+
+    for (const nota of notas) {
+      const filePathRelative = nota.caminho_arquivo.startsWith("/uploads/") ? nota.caminho_arquivo.substring(9) : nota.caminho_arquivo;
+      const fullPath = path.join(uploadDir, filePathRelative);
+      if (fs.existsSync(fullPath)) {
+        // Safe folder name
+        const safeNome = String(nota.empresa_nome).replace(/[\/\\]/g, '-');
+        const safeCnpj = String(nota.empresa_cnpj).replace(/[\/\\]/g, '-');
+        const folderName = `${safeNome} - ${safeCnpj}`;
+        archive.file(fullPath, { name: `${folderName}/${nota.chave_nfe}.xml` });
+      }
+    }
+
+    await archive.finalize();
+  } catch (error) {
+    console.error(error);
+    if (!res.headersSent) res.status(500).json({ error: "Erro ao gerar arquivo zip." });
+  }
+});
+
 app.get("/api/download-batch", async (req, res) => {
   try {
     const db = getDB();

@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { Building2, Plus, Copy, Check, ArrowRight, Search, Pencil, Trash2, Link as LinkIcon } from "lucide-react";
+import { Building2, Plus, Copy, Check, ArrowRight, Search, Pencil, Trash2, Link as LinkIcon, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 import { getAuthHeaders } from "../lib/auth";
 
 export default function Empresas() {
   const [empresas, setEmpresas] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportDataInicio, setExportDataInicio] = useState("");
+  const [exportDataFim, setExportDataFim] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [nome, setNome] = useState("");
   const [cnpj, setCnpj] = useState("");
@@ -97,6 +100,16 @@ export default function Empresas() {
     setTimeout(() => setCopyingToken(null), 2000);
   };
 
+  const handleExportAll = (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = localStorage.getItem("app_token");
+    let url = `/api/download-all-zip?token=${token}`;
+    if (exportDataInicio) url += `&data_inicio=${exportDataInicio}`;
+    if (exportDataFim) url += `&data_fim=${exportDataFim}`;
+    window.open(url, '_blank');
+    setShowExportModal(false);
+  };
+
   const empresasFiltradas = empresas.filter(emp => 
     emp.nome.toLowerCase().includes(searchTerm.toLowerCase()) || 
     emp.cnpj.includes(searchTerm)
@@ -120,13 +133,26 @@ export default function Empresas() {
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
-          <button 
-            onClick={openCreateModal}
-            className="bg-blue-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-blue-700 transition flex items-center gap-2 whitespace-nowrap"
-          >
-            <Plus className="w-5 h-5" />
-            Nova Empresa
-          </button>
+          <div className="flex gap-2">
+            <button 
+              onClick={() => {
+                setExportDataInicio("");
+                setExportDataFim("");
+                setShowExportModal(true);
+              }}
+              className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition flex items-center gap-2 whitespace-nowrap"
+            >
+              <Download className="w-5 h-5" />
+              Exportar ZIP
+            </button>
+            <button 
+              onClick={openCreateModal}
+              className="bg-blue-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-blue-700 transition flex items-center gap-2 whitespace-nowrap"
+            >
+              <Plus className="w-5 h-5" />
+              Nova Empresa
+            </button>
+          </div>
         </div>
       </header>
 
@@ -252,6 +278,61 @@ export default function Empresas() {
                   className="px-4 py-2 bg-blue-600 rounded-lg text-white font-medium hover:bg-blue-700 transition-colors"
                 >
                   Salvar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showExportModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
+              <h3 className="font-bold text-lg text-gray-900 flex items-center gap-2">
+                <Download className="w-5 h-5 text-blue-600" />
+                Exportar Lote (Todas Empresas)
+              </h3>
+              <button onClick={() => setShowExportModal(false)} className="text-gray-400 hover:text-gray-600">&times;</button>
+            </div>
+            <form onSubmit={handleExportAll} className="p-6 space-y-4">
+              <p className="text-sm text-gray-600 mb-4">
+                Selecione o período (opcional) para baixar um arquivo ZIP contendo as notas de todas as empresas, organizadas em pastas.
+              </p>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Data Inicial</label>
+                  <input 
+                    type="date"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    value={exportDataInicio}
+                    onChange={(e) => setExportDataInicio(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Data Final</label>
+                  <input 
+                    type="date"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    value={exportDataFim}
+                    onChange={(e) => setExportDataFim(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="pt-4 flex gap-3 justify-end">
+                <button 
+                  type="button" 
+                  onClick={() => setShowExportModal(false)}
+                  className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  type="submit"
+                  className="px-4 py-2 bg-blue-600 rounded-lg text-white font-medium hover:bg-blue-700 transition-colors flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  Gerar e Baixar ZIP
                 </button>
               </div>
             </form>
