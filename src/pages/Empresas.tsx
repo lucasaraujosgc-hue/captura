@@ -9,6 +9,9 @@ export default function Empresas() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportDataInicio, setExportDataInicio] = useState("");
   const [exportDataFim, setExportDataFim] = useState("");
+  const [selectedExportEmpresas, setSelectedExportEmpresas] = useState<number[]>([]);
+  const [exportLoading, setExportLoading] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [nome, setNome] = useState("");
   const [cnpj, setCnpj] = useState("");
@@ -100,14 +103,75 @@ export default function Empresas() {
     setTimeout(() => setCopyingToken(null), 2000);
   };
 
-  const handleExportAll = (e: React.FormEvent) => {
+  const openExportModal = () => {
+    setExportDataInicio("");
+    setExportDataFim("");
+    setSelectedExportEmpresas(empresas.map(emp => emp.id));
+    setExportError(null);
+    setShowExportModal(true);
+  };
+
+  const toggleExportEmpresa = (id: number) => {
+    setSelectedExportEmpresas(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleAllExportEmpresas = () => {
+    if (selectedExportEmpresas.length === empresas.length) {
+      setSelectedExportEmpresas([]);
+    } else {
+      setSelectedExportEmpresas(empresas.map(emp => emp.id));
+    }
+  };
+
+  const handleExportAll = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = localStorage.getItem("app_token");
-    let url = `/api/download-all-zip?token=${token}`;
-    if (exportDataInicio) url += `&data_inicio=${exportDataInicio}`;
-    if (exportDataFim) url += `&data_fim=${exportDataFim}`;
-    window.open(url, '_blank');
-    setShowExportModal(false);
+    if (selectedExportEmpresas.length === 0) {
+      setExportError("Selecione pelo menos uma empresa.");
+      return;
+    }
+
+    setExportLoading(true);
+    setExportError(null);
+
+    try {
+      const params = new URLSearchParams();
+      if (exportDataInicio) params.append("data_inicio", exportDataInicio);
+      if (exportDataFim) params.append("data_fim", exportDataFim);
+      if (selectedExportEmpresas.length < empresas.length) {
+        params.append("empresa_ids", selectedExportEmpresas.join(","));
+      }
+
+      const res = await fetch(`/api/download-all-zip?${params.toString()}`, {
+        headers: getAuthHeaders()
+      });
+
+      if (!res.ok) {
+        let errorMsg = "Erro ao gerar arquivo ZIP.";
+        try {
+          const errData = await res.json();
+          if (errData?.error) errorMsg = errData.error;
+        } catch {}
+        setExportError(errorMsg);
+        return;
+      }
+
+      const blob = await res.blob();
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = `exportacao_notas_${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+      setShowExportModal(false);
+    } catch {
+      setExportError("Erro ao conectar com o servidor.");
+    } finally {
+      setExportLoading(false);
+    }
   };
 
   const empresasFiltradas = empresas.filter(emp => 
@@ -135,11 +199,7 @@ export default function Empresas() {
           </div>
           <div className="flex gap-2">
             <button 
-              onClick={() => {
-                setExportDataInicio("");
-                setExportDataFim("");
-                setShowExportModal(true);
-              }}
+              onClick={openExportModal}
               className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition flex items-center gap-2 whitespace-nowrap"
             >
               <Download className="w-5 h-5" />
@@ -287,18 +347,53 @@ export default function Empresas() {
 
       {showExportModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
               <h3 className="font-bold text-lg text-gray-900 flex items-center gap-2">
                 <Download className="w-5 h-5 text-blue-600" />
-                Exportar Lote (Todas Empresas)
+                Exportar Lote (ZIP)
               </h3>
               <button onClick={() => setShowExportModal(false)} className="text-gray-400 hover:text-gray-600">&times;</button>
             </div>
             <form onSubmit={handleExportAll} className="p-6 space-y-4">
-              <p className="text-sm text-gray-600 mb-4">
-                Selecione o período (opcional) para baixar um arquivo ZIP contendo as notas de todas as empresas, organizadas em pastas.
+              <p className="text-sm text-gray-600">
+                Selecione as empresas e o período (opcional) para baixar um arquivo ZIP com os XMLs organizados em pastas.
               </p>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Empresas ({selectedExportEmpresas.length}/{empresas.length})
+                  </label>
+                  <button
+                    type="button"
+                    onClick={toggleAllExportEmpresas}
+                    className="text-xs font-medium text-blue-600 hover:text-blue-700"
+                  >
+                    {selectedExportEmpresas.length === empresas.length ? "Desmarcar todas" : "Selecionar todas"}
+                  </button>
+                </div>
+                <div className="max-h-44 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100 bg-gray-50">
+                  {empresas.map(emp => (
+                    <label key={emp.id} className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-white transition-colors">
+                      <input
+                        type="checkbox"
+                        checked={selectedExportEmpresas.includes(emp.id)}
+                        onChange={() => toggleExportEmpresa(emp.id)}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-gray-800 truncate">{emp.nome}</p>
+                        <p className="text-xs text-gray-500">{emp.cnpj}</p>
+                      </div>
+                    </label>
+                  ))}
+                  {empresas.length === 0 && (
+                    <p className="text-xs text-gray-500 p-3 text-center">Nenhuma empresa cadastrada.</p>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Data Inicial</label>
@@ -319,20 +414,29 @@ export default function Empresas() {
                   />
                 </div>
               </div>
-              <div className="pt-4 flex gap-3 justify-end">
+
+              {exportError && (
+                <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {exportError}
+                </div>
+              )}
+
+              <div className="pt-2 flex gap-3 justify-end">
                 <button 
                   type="button" 
                   onClick={() => setShowExportModal(false)}
-                  className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors"
+                  disabled={exportLoading}
+                  className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button 
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 rounded-lg text-white font-medium hover:bg-blue-700 transition-colors flex items-center gap-2"
+                  disabled={exportLoading || selectedExportEmpresas.length === 0}
+                  className="px-4 py-2 bg-blue-600 rounded-lg text-white font-medium hover:bg-blue-700 transition-colors flex items-center gap-2 disabled:opacity-50"
                 >
                   <Download className="w-4 h-4" />
-                  Gerar e Baixar ZIP
+                  {exportLoading ? "Gerando ZIP..." : "Gerar e Baixar ZIP"}
                 </button>
               </div>
             </form>

@@ -901,16 +901,16 @@ app.get("/api/download-all-zip", async (req, res) => {
     const params: any[] = [];
 
     if (data_inicio && typeof data_inicio === 'string') {
-      query += " AND n.data_emissao >= ?";
+      query += " AND substr(n.data_emissao, 1, 10) >= ?";
       params.push(data_inicio);
     }
     if (data_fim && typeof data_fim === 'string') {
-      query += " AND n.data_emissao <= ?";
-      params.push(data_fim + " 23:59:59");
+      query += " AND substr(n.data_emissao, 1, 10) <= ?";
+      params.push(data_fim);
     }
     
     if (empresa_ids && typeof empresa_ids === 'string') {
-      const idsArray = empresa_ids.split(",").map(id => parseInt(id)).filter(id => !isNaN(id));
+      const idsArray = empresa_ids.split(",").map(id => parseInt(id, 10)).filter(id => !isNaN(id));
       if (idsArray.length > 0) {
         const placeholders = idsArray.map(() => '?').join(',');
         query += ` AND n.empresa_id IN (${placeholders})`;
@@ -930,13 +930,14 @@ app.get("/api/download-all-zip", async (req, res) => {
     const archive = archiver('zip', { zlib: { level: 9 } });
     archive.pipe(res);
 
+    const resolvedUploadDir = path.resolve(uploadDir);
     for (const nota of notas) {
-      const filePathRelative = nota.caminho_arquivo.startsWith("/uploads/") ? nota.caminho_arquivo.substring(9) : nota.caminho_arquivo;
-      const fullPath = path.join(uploadDir, filePathRelative);
-      if (fs.existsSync(fullPath)) {
+      const filePathRelative = String(nota.caminho_arquivo || "").replace(/^\/?uploads\/?/, "");
+      const fullPath = path.resolve(resolvedUploadDir, filePathRelative);
+      if (fullPath.startsWith(resolvedUploadDir + path.sep) && fs.existsSync(fullPath)) {
         // Safe folder name
-        const safeNome = String(nota.empresa_nome).replace(/[\/\\]/g, '-');
-        const safeCnpj = String(nota.empresa_cnpj).replace(/[\/\\]/g, '-');
+        const safeNome = String(nota.empresa_nome).replace(/[\/\\:*?"<>|]/g, '-');
+        const safeCnpj = String(nota.empresa_cnpj).replace(/[\/\\:*?"<>|]/g, '-');
         const folderName = `${safeNome} - ${safeCnpj}`;
         archive.file(fullPath, { name: `${folderName}/${nota.chave_nfe}.xml` });
       }
