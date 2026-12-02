@@ -357,7 +357,7 @@ export default function Empresas() {
             </div>
             <form onSubmit={handleExportAll} className="p-6 space-y-4">
               <p className="text-sm text-gray-600">
-                Selecione as empresas e o período (opcional) para baixar um arquivo ZIP com os XMLs organizados em pastas.
+                Selecione as empresas e o período (opcional) para baixar um arquivo ZIP contendo um arquivo .zip individual para cada empresa.
               </p>
 
               <div>

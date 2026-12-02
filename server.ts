@@ -7,6 +7,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import archiver from "archiver";
+import { Writable } from "stream";
 import { initDB, getDB } from "./src/db/db.js";
 
 const app = express();
@@ -893,7 +894,7 @@ app.get("/api/download-all-zip", async (req, res) => {
     const { data_inicio, data_fim, empresa_ids } = req.query;
 
     let query = `
-      SELECT n.caminho_arquivo, n.chave_nfe, e.nome as empresa_nome, e.cnpj as empresa_cnpj 
+      SELECT n.empresa_id, n.caminho_arquivo, n.chave_nfe, e.nome as empresa_nome, e.cnpj as empresa_cnpj 
       FROM notas n
       JOIN empresas e ON n.empresa_id = e.id
       WHERE 1=1
@@ -922,25 +923,69 @@ app.get("/api/download-all-zip", async (req, res) => {
 
     if (notas.length === 0) return res.status(404).json({ error: "Nenhuma nota encontrada para os filtros informados." });
 
+    const resolvedUploadDir = path.resolve(uploadDir);
+    const empresasMap = new Map<number, { zipName: string; files: { fullPath: string; name: string }[] }>();
+
+    for (const nota of notas) {
+      const filePathRelative = String(nota.caminho_arquivo || "").replace(/^\/?uploads\/?/, "");
+      const fullPath = path.resolve(resolvedUploadDir, filePathRelative);
+      if (fullPath.startsWith(resolvedUploadDir + path.sep) && fs.existsSync(fullPath)) {
+        const empId = Number(nota.empresa_id);
+        if (!empresasMap.has(empId)) {
+          const safeNome = String(nota.empresa_nome).replace(/[\/\\:*?"<>|]/g, '-').trim();
+          const safeCnpj = String(nota.empresa_cnpj).replace(/[\/\\:*?"<>|]/g, '-').trim();
+          empresasMap.set(empId, {
+            zipName: `${safeNome} - ${safeCnpj}.zip`,
+            files: []
+          });
+        }
+        empresasMap.get(empId)!.files.push({
+          fullPath,
+          name: `${nota.chave_nfe}.xml`
+        });
+      }
+    }
+
+    if (empresasMap.size === 0) {
+      return res.status(404).json({ error: "Nenhum arquivo XML encontrado no servidor para os filtros informados." });
+    }
+
+    const createCompanyZipBuffer = (files: { fullPath: string; name: string }[]): Promise<Buffer> => {
+      return new Promise((resolve, reject) => {
+        const innerArchive = archiver('zip', { zlib: { level: 9 } });
+        const chunks: Buffer[] = [];
+        const collector = new Writable({
+          write(chunk, _encoding, callback) {
+            chunks.push(Buffer.from(chunk));
+            callback();
+          }
+        });
+        collector.on('finish', () => resolve(Buffer.concat(chunks)));
+        collector.on('error', reject);
+        innerArchive.on('error', reject);
+        innerArchive.pipe(collector);
+        for (const f of files) {
+          innerArchive.file(f.fullPath, { name: f.name });
+        }
+        innerArchive.finalize();
+      });
+    };
+
     res.writeHead(200, {
       'Content-Type': 'application/zip',
       'Content-disposition': `attachment; filename=exportacao_notas_${Date.now()}.zip`
     });
 
     const archive = archiver('zip', { zlib: { level: 9 } });
+    archive.on('error', (err) => {
+      console.error("Erro no stream do ZIP:", err);
+      if (!res.destroyed) res.destroy(err);
+    });
     archive.pipe(res);
 
-    const resolvedUploadDir = path.resolve(uploadDir);
-    for (const nota of notas) {
-      const filePathRelative = String(nota.caminho_arquivo || "").replace(/^\/?uploads\/?/, "");
-      const fullPath = path.resolve(resolvedUploadDir, filePathRelative);
-      if (fullPath.startsWith(resolvedUploadDir + path.sep) && fs.existsSync(fullPath)) {
-        // Safe folder name
-        const safeNome = String(nota.empresa_nome).replace(/[\/\\:*?"<>|]/g, '-');
-        const safeCnpj = String(nota.empresa_cnpj).replace(/[\/\\:*?"<>|]/g, '-');
-        const folderName = `${safeNome} - ${safeCnpj}`;
-        archive.file(fullPath, { name: `${folderName}/${nota.chave_nfe}.xml` });
-      }
+    for (const { zipName, files } of empresasMap.values()) {
+      const companyZipBuffer = await createCompanyZipBuffer(files);
+      archive.append(companyZipBuffer, { name: zipName, store: true });
     }
 
     await archive.finalize();
